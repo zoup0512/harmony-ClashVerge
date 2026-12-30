@@ -257,9 +257,36 @@ export class ProfileManager {
     if (cfg['proxies'] === undefined && cfg['proxy-providers'] === undefined) {
       throw new Error('订阅更新失败:内容无效');
     }
-    const f = fs.openSync(this.profileFile(item), fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
-    fs.writeSync(f.fd, res.text);
-    fs.closeSync(f);
+    // 异步写入期间仍可读取旧配置，关闭后再原子替换。
+    const path: string = this.profileFile(item);
+    const temp: string = `${path}.${util.generateRandomUUID(false)}.tmp`;
+    const f: fs.File = await fs.open(temp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
+    try {
+      let writeSucceeded: boolean = false;
+      try {
+        await fs.write(f.fd, res.text);
+        writeSucceeded = true;
+      } finally {
+        try {
+          await fs.close(f);
+        } catch (closeError) {
+          if (writeSucceeded) {
+            throw closeError as Error;
+          }
+        }
+      }
+      if (!this.findByUid(item.uid)) {
+        throw new Error('订阅不存在');
+      }
+      fs.renameSync(temp, path);
+    } catch (e) {
+      try {
+        await fs.unlink(temp);
+      } catch (cleanupError) {
+        Log.warn('Profiles', `remove temp file failed: ${JSON.stringify(cleanupError)}`);
+      }
+      throw e as Error;
+    }
     item.updated = Math.floor(Date.now() / 1000);
     item.extra = res.extra;
     this.saveMeta();

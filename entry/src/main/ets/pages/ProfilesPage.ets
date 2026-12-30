@@ -7,6 +7,7 @@ import fs from '@ohos.file.fs';
 import { util } from '@kit.ArkTS';
 import { router } from '@kit.ArkUI';
 import { AppKernel } from '../service/AppKernel';
+import { Log } from '../service/Log';
 import { T } from '../common/Theme';
 import { Chip } from '../components/Widgets';
 import { ProfileItem } from '../model/AppTypes';
@@ -63,7 +64,7 @@ export default struct ProfilesPage {
       if (uris.length === 0) {
         return;
       }
-      const text = this.readUriText(uris[0]);
+      const text: string = await this.readUriText(uris[0]);
       const name = uris[0].split('/').pop() ?? 'local.yaml';
       this.kernel.profiles.importFromText(text, name.replace(/\.(yaml|yml|txt)$/i, ''));
       const alive = (await this.kernel.api.ping()).length > 0;
@@ -77,16 +78,20 @@ export default struct ProfilesPage {
     }
   }
 
-  private readUriText(uri: string): string {
-    const file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+  private async readUriText(uri: string): Promise<string> {
+    const file: fs.File = await fs.open(uri, fs.OpenMode.READ_ONLY);
     try {
-      const stat = fs.statSync(file.fd);
-      const buf = new ArrayBuffer(stat.size);
-      fs.readSync(file.fd, buf);
+      const stat: fs.Stat = await fs.stat(file.fd);
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+      await fs.read(file.fd, buf);
       const decoder = util.TextDecoder.create('utf-8');
       return decoder.decodeToString(new Uint8Array(buf));
     } finally {
-      fs.closeSync(file);
+      try {
+        await fs.close(file);
+      } catch (closeError) {
+        Log.warn('Profiles', '关闭导入文件失败');
+      }
     }
   }
 
